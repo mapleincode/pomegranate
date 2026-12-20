@@ -6,6 +6,23 @@
  */
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+
+// 同步计算文件内容哈希（分块读取，避免大文件一次性载入内存）
+function fileHashSync (filePath) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(64 * 1024);
+    let bytesRead;
+    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(buf.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
 
 function formatName (name, isDirectory) {
   const tmp = name.split('.');
@@ -58,7 +75,7 @@ function mv (oldPath, newPath, root) {
     }
     let oldFileStatus = null;
     try {
-      oldFileStatus = fs.statSync(newPath);
+      oldFileStatus = fs.statSync(oldPath);
     } catch (err) {
 
     }
@@ -75,11 +92,13 @@ function mv (oldPath, newPath, root) {
     }
 
     if (newFileStauts.isFile() && oldFileStatus.isFile()) {
-      if (newFileStauts.size === oldFileStatus.size) {
+      // 仅凭大小相等不足以判定同一文件，需再比对内容哈希，避免误删源文件丢数据
+      if (newFileStauts.size === oldFileStatus.size &&
+        fileHashSync(oldPath) === fileHashSync(newPath)) {
         fs.rmSync(oldPath);
         break;
       }
-      // rename
+      // 大小不同或内容不同，视为不同文件，重命名目标后重试
       newPath = formatName(newPath, false);
       continue;
     }
